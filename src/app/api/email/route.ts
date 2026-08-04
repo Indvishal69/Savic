@@ -4,49 +4,43 @@
 // ============================================================
 
 import { NextRequest } from "next/server";
-import { getEmailsByInboxId, getInboxById, deleteAllEmails as deleteAllEmailsDb } from "@/lib/db";
-import { emailQuerySchema } from "@/lib/validations";
+import { ensureDatabase, getEmailsByInboxId, getInboxById, deleteAllEmails as deleteAllEmailsDb, searchEmails } from "@/lib/db";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 import { EmailListItem } from "@/types/email";
 import { formatTimeAgo, extractPreview } from "@/lib/email-parser";
 import { EMAIL_PREVIEW_LENGTH } from "@/constants";
 
-// ─── GET: List Emails ────────────────────────────────────────
 export async function GET(request: NextRequest) {
   const rateLimited = await withRateLimit(request);
   if (rateLimited) return rateLimited;
 
   try {
+    await ensureDatabase();
     const inboxId = request.nextUrl.searchParams.get("inboxId");
     if (!inboxId) return errorResponse("inboxId required", 400);
 
-    const inbox = getInboxById(inboxId) as any;
+    const inbox = await getInboxById(inboxId);
     if (!inbox) return errorResponse("Inbox not found", 404);
 
     const search = request.nextUrl.searchParams.get("search") || "";
-    let emails;
-
-    if (search) {
-      const { searchEmails } = await import("@/lib/db");
-      emails = searchEmails(inboxId, search);
-    } else {
-      emails = getEmailsByInboxId(inboxId);
-    }
+    const emails = search
+      ? await searchEmails(inboxId, search)
+      : await getEmailsByInboxId(inboxId);
 
     const items: EmailListItem[] = emails.map((email: any) => ({
       id: email.id,
       from: {
-        address: email.fromAddress || email.from_address,
-        name: email.fromName || email.from_name || undefined,
+        address: email.fromAddress,
+        name: email.fromName || undefined,
       },
       subject: email.subject,
-      preview: extractPreview(email.textBody || email.text_body, EMAIL_PREVIEW_LENGTH),
-      isRead: !!(email.isRead ?? email.is_read),
+      preview: extractPreview(email.textBody, EMAIL_PREVIEW_LENGTH),
+      isRead: !!email.isRead,
       hasAttachments: (email.attachmentCount ?? 0) > 0,
       attachmentCount: email.attachmentCount ?? 0,
-      receivedAt: email.receivedAt || email.received_at,
-      timeAgo: formatTimeAgo(email.receivedAt || email.received_at),
+      receivedAt: email.receivedAt,
+      timeAgo: formatTimeAgo(email.receivedAt),
     }));
 
     return successResponse(items);
@@ -56,16 +50,16 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// ─── DELETE: Delete All Emails ───────────────────────────────
 export async function DELETE(request: NextRequest) {
   const rateLimited = await withRateLimit(request);
   if (rateLimited) return rateLimited;
 
   try {
+    await ensureDatabase();
     const inboxId = request.nextUrl.searchParams.get("inboxId");
     if (!inboxId) return errorResponse("inboxId required", 400);
 
-    const count = deleteAllEmailsDb(inboxId);
+    const count = await deleteAllEmailsDb(inboxId);
     return successResponse({ deletedCount: count }, `${count} emails deleted`);
   } catch (error) {
     console.error("[Email Delete All] Error:", error);

@@ -3,7 +3,7 @@
 // ============================================================
 
 import { NextRequest } from "next/server";
-import { getStats } from "@/lib/db";
+import { ensureDatabase, getStats } from "@/lib/db";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 
@@ -12,7 +12,8 @@ export async function GET(request: NextRequest) {
   if (rateLimited) return rateLimited;
 
   try {
-    const stats = getStats();
+    await ensureDatabase();
+    const stats = await getStats();
     return successResponse(stats);
   } catch (error) {
     console.error("[Stats] Error:", error);

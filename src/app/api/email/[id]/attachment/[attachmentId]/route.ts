@@ -3,7 +3,7 @@
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
-import { getAttachmentById } from "@/lib/db";
+import { ensureDatabase, getAttachmentById } from "@/lib/db";
 import { errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 
@@ -15,18 +15,18 @@ export async function GET(
   if (rateLimited) return rateLimited;
 
   try {
+    await ensureDatabase();
     const { attachmentId } = await params;
-    const attachment = getAttachmentById(attachmentId) as any;
+    const attachment = await getAttachmentById(attachmentId) as any;
     if (!attachment) return errorResponse("Attachment not found", 404);
 
-    // Return base64 content
     return NextResponse.json({
       success: true,
       data: {
         filename: attachment.filename,
         contentType: attachment.content_type,
         size: attachment.size,
-        content: attachment.content, // base64
+        content: attachment.content,
       },
     });
   } catch (error) {

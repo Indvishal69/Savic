@@ -3,7 +3,7 @@
 // ============================================================
 
 import { NextRequest } from "next/server";
-import { getInboxById, extendInbox as extendInboxDb, countUnreadEmails } from "@/lib/db";
+import { ensureDatabase, getInboxById, extendInbox as extendInboxDb, countUnreadEmails } from "@/lib/db";
 import { setActiveInbox } from "@/lib/redis";
 import { extendInboxSchema } from "@/lib/validations";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
@@ -16,6 +16,7 @@ export async function POST(request: NextRequest) {
   if (rateLimited) return rateLimited;
 
   try {
+    await ensureDatabase();
     const body = await request.json();
     const parsed = extendInboxSchema.safeParse(body);
     if (!parsed.success) {
@@ -23,15 +24,14 @@ export async function POST(request: NextRequest) {
     }
 
     const { inboxId, additionalMinutes } = parsed.data;
-    const inbox = getInboxById(inboxId) as any;
+    const inbox = await getInboxById(inboxId) as any;
     if (!inbox) return errorResponse("Inbox not found", 404);
     if (inbox.is_expired) return errorResponse("Cannot extend expired inbox", 400);
 
     const mins = additionalMinutes || EXTEND_MINUTES;
-    extendInboxDb(inboxId, mins);
+    await extendInboxDb(inboxId, mins);
 
-    // Fetch updated inbox
-    const updated = getInboxById(inboxId) as any;
+    const updated = await getInboxById(inboxId) as any;
     const remainingMinutes = Math.max(
       0,
       Math.floor((new Date(updated.expires_at).getTime() - Date.now()) / (1000 * 60))
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
 
     await setActiveInbox(updated.address, updated.id, remainingMinutes * 60);
 
-    const unreadCount = countUnreadEmails(updated.id);
+    const unreadCount = await countUnreadEmails(updated.id);
 
     const response: Inbox = {
       id: updated.id,

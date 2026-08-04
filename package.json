@@ -4,11 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "dev:smtp": "npx tsx scripts/smtp-server.ts",
-    "dev:all": "npx concurrently \"npm run dev\" \"npm run dev:smtp\"",
     "build": "next build",
     "start": "next start",
-    "start:smtp": "npx tsx scripts/smtp-server.ts",
     "cleanup": "curl http://localhost:3000/api/cleanup?secret=tempmail-cron-secret",
     "lint": "eslint"
   },
@@ -26,8 +23,8 @@
     "@radix-ui/react-tabs": "^1.1.21",
     "@radix-ui/react-toast": "^1.2.23",
     "@radix-ui/react-tooltip": "^1.2.16",
+    "@vercel/postgres": "^0.10.0",
     "archiver": "^8.0.0",
-    "better-sqlite3": "^13.0.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
@@ -41,7 +38,6 @@
     "react-dom": "19.2.8",
     "react-hook-form": "^7.84.0",
     "sharp": "^0.35.3",
-    "smtp-server": "^3.19.2",
     "sonner": "^2.0.7",
     "swr": "^2.5.0",
     "tailwind-animate": "^0.2.10",
@@ -52,20 +48,15 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/archiver": "^8.0.0",
-    "@types/better-sqlite3": "^9.6.0",
     "@types/dompurify": "^3.0.5",
     "@types/jsdom": "^28.0.3",
     "@types/mailparser": "^3.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/uuid": "^10.0.0",
-    "concurrently": "^9.2.4",
     "eslint": "^9",
     "eslint-config-next": "16.3.0",
     "tailwindcss": "^4",
-    "tsx": "^4.23.5",
     "typescript": "^5"
   }
 }

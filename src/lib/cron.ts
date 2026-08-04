@@ -1,10 +1,9 @@
 // ============================================================
-// Cron Job Helpers (SQLite)
-// ============================================================
-// Handles automatic cleanup of expired inboxes and emails.
+// Cron Job Helpers (Vercel Postgres)
 // ============================================================
 
-import { getExpiredInboxes, markInboxExpired, db } from "./db";
+import { getExpiredInboxes, markInboxExpired, ensureDatabase } from "./db";
+import { db as sql } from "@vercel/postgres";
 
 export interface CleanupResult {
   deletedEmails: number;
@@ -20,36 +19,36 @@ export async function runCleanup(): Promise<CleanupResult> {
   let freedBytes = 0;
 
   try {
-    const expiredInboxes = getExpiredInboxes(200);
+    const expiredInboxes = await getExpiredInboxes(200);
 
     if (expiredInboxes.length === 0) {
       return { deletedEmails: 0, deletedInboxes: 0, freedBytes: 0, duration: Date.now() - startTime };
     }
 
-    const inboxIds = expiredInboxes.map((i: any) => i.id);
-
     for (const inbox of expiredInboxes) {
-      // Calculate size to free
-      const sizeRow = db.prepare("SELECT COALESCE(SUM(total_size), 0) as total FROM emails WHERE inbox_id = ?").get(inbox.id) as any;
-      freedBytes += sizeRow?.total || 0;
+      const { rows } = await sql.query(
+        "SELECT COALESCE(SUM(total_size), 0)::bigint as total FROM emails WHERE inbox_id = $1",
+        [inbox.id]
+      );
+      freedBytes += Number(rows[0]?.total || 0);
 
-      // Delete emails
-      const result = db.prepare("DELETE FROM emails WHERE inbox_id = ?").run(inbox.id);
-      deletedEmails += result.changes;
+      const { rowCount } = await sql.query("DELETE FROM emails WHERE inbox_id = $1", [inbox.id]);
+      deletedEmails += rowCount || 0;
 
-      // Mark inbox expired
-      markInboxExpired(inbox.id);
+      await markInboxExpired(inbox.id);
       deletedInboxes++;
     }
 
     // Update stats
     const today = new Date().toISOString().split("T")[0];
-    const existing = db.prepare("SELECT id FROM statistics WHERE date = ?").get(today);
-    if (existing) {
-      db.prepare("UPDATE statistics SET emails_expired = emails_expired + ?, updated_at = datetime('now') WHERE date = ?").run(deletedEmails, today);
-    }
+    await sql.query(
+      `INSERT INTO statistics (id, date, emails_expired)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (date) DO UPDATE SET emails_expired = statistics.emails_expired + $3, updated_at = NOW()`,
+      [`stat_${today}`, today, deletedEmails]
+    );
 
-    console.log(`[Cleanup] Processed ${expiredInboxes.length} inboxes, deleted ${deletedEmails} emails, freed ${freedBytes} bytes`);
+    console.log(`[Cleanup] Processed ${expiredInboxes.length} inboxes, deleted ${deletedEmails} emails`);
   } catch (error) {
     console.error("[Cleanup] Error:", error);
     throw error;

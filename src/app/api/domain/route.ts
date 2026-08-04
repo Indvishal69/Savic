@@ -3,7 +3,7 @@
 // ============================================================
 
 import { NextRequest } from "next/server";
-import { getActiveDomains } from "@/lib/db";
+import { ensureDatabase, getActiveDomains } from "@/lib/db";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 import { DomainOption } from "@/types/domain";
@@ -13,7 +13,8 @@ export async function GET(request: NextRequest) {
   if (rateLimited) return rateLimited;
 
   try {
-    const domains = getActiveDomains() as any[];
+    await ensureDatabase();
+    const domains = await getActiveDomains() as any[];
 
     const options: DomainOption[] = domains.map((d) => ({
       id: d.id,
