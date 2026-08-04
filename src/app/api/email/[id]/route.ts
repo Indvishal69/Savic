@@ -1,16 +1,15 @@
 // ============================================================
-// GET /api/email/[id]    — Get email detail (full HTML, headers, attachments)
-// DELETE /api/email/[id] — Soft-delete single email
+// GET /api/email/[id]    — Email detail
+// DELETE /api/email/[id] — Delete single email
 // ============================================================
 
 import { NextRequest } from "next/server";
-import prisma from "@/lib/prisma";
+import { getEmailById, markEmailRead, deleteEmail, getAttachmentsByEmailId } from "@/lib/db";
 import { sanitizeEmailHtml } from "@/lib/sanitizer";
 import { formatTimeAgo } from "@/lib/email-parser";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 import { EmailDetail, EmailAttachment } from "@/types/email";
-import { MAX_INLINE_ATTACHMENT_SIZE } from "@/constants";
 
 // ─── GET: Email Detail ───────────────────────────────────────
 export async function GET(
@@ -22,72 +21,59 @@ export async function GET(
 
   try {
     const { id } = await params;
-
-    const email = await prisma.email.findUnique({
-      where: { id, isDeleted: false },
-      include: {
-        attachments: true,
-        inbox: {
-          select: { address: true, expiresAt: true },
-        },
-      },
-    });
-
-    if (!email) {
-      return errorResponse("Email not found", 404);
-    }
+    const email = getEmailById(id) as any;
+    if (!email) return errorResponse("Email not found", 404);
 
     // Mark as read
-    if (!email.isRead) {
-      await prisma.email.update({
-        where: { id },
-        data: { isRead: true },
-      });
-    }
+    if (!email.is_read) markEmailRead(id);
 
-    // Sanitize HTML for safe rendering
-    const htmlContent = sanitizeEmailHtml(email.htmlBody || "");
+    const htmlContent = sanitizeEmailHtml(email.html_body || "");
 
-    // Parse headers from JSON
-    const headers = email.headers
-      ? Object.entries(email.headers as Record<string, string>).map(
-          ([key, value]) => ({ key, value: String(value) })
-        )
-      : [];
+    // Parse headers
+    let headers: Array<{ key: string; value: string }> = [];
+    try {
+      if (email.headers) {
+        const parsed = JSON.parse(email.headers);
+        headers = Object.entries(parsed).map(([key, value]) => ({
+          key,
+          value: String(value),
+        }));
+      }
+    } catch {}
 
-    // Format attachments
-    const attachments: EmailAttachment[] = email.attachments.map((att: { id: string; filename: string; contentType: string; size: number; cid: string | null; isInline: boolean }) => ({
+    // Get attachments
+    const attachments: EmailAttachment[] = getAttachmentsByEmailId(id).map((att: any) => ({
       id: att.id,
       filename: att.filename,
-      contentType: att.contentType,
+      contentType: att.content_type || att.contentType,
       size: att.size,
       contentId: att.cid || undefined,
-      isInline: att.isInline,
+      isInline: !!(att.is_inline ?? att.isInline),
       downloadUrl: `/api/email/${id}/attachment/${att.id}`,
     }));
 
     const detail: EmailDetail = {
       id: email.id,
-      inboxId: email.inboxId,
+      inboxId: email.inbox_id,
       from: {
-        address: email.fromAddress,
-        name: email.fromName || undefined,
+        address: email.from_address,
+        name: email.from_name || undefined,
       },
-      to: email.toAddress,
+      to: email.to_address,
       subject: email.subject,
-      textBody: email.textBody,
-      htmlBody: email.htmlBody,
-      rawMime: email.rawMime,
+      textBody: email.text_body,
+      htmlBody: email.html_body,
+      rawMime: email.raw_mime,
       headers,
       attachments,
       isRead: true,
-      isDeleted: email.isDeleted,
-      totalSize: email.totalSize,
-      receivedAt: email.receivedAt.toISOString(),
-      expiresAt: email.expiresAt.toISOString(),
-      timeAgo: formatTimeAgo(email.receivedAt),
+      isDeleted: false,
+      totalSize: email.total_size,
+      receivedAt: email.received_at,
+      expiresAt: email.expires_at,
+      timeAgo: formatTimeAgo(email.received_at),
       htmlContent,
-      textContent: email.textBody || "",
+      textContent: email.text_body || "",
     };
 
     return successResponse(detail);
@@ -97,7 +83,7 @@ export async function GET(
   }
 }
 
-// ─── DELETE: Soft-delete Single Email ────────────────────────
+// ─── DELETE: Soft-delete Email ───────────────────────────────
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -107,20 +93,7 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-
-    const email = await prisma.email.findUnique({
-      where: { id },
-    });
-
-    if (!email) {
-      return errorResponse("Email not found", 404);
-    }
-
-    await prisma.email.update({
-      where: { id },
-      data: { isDeleted: true },
-    });
-
+    deleteEmail(id);
     return successResponse(null, "Email deleted");
   } catch (error) {
     console.error("[Email Delete] Error:", error);

@@ -1,197 +1,144 @@
-# TempMail Pro — Production-Grade Temporary Email Service
+# TempMail Pro — Zero-Config Temporary Email Service
 
-A fully functional, production-ready disposable email service built with Next.js 15+, TypeScript, and real email infrastructure. Every email received is a **real email** from real providers (Gmail, Outlook, Yahoo, etc.).
+A fully functional, production-ready disposable email service. **No external APIs, no signups, no credit cards.** Just clone, install, and run.
+
+## What Makes This Different
+
+- **Zero external dependencies** — No Mailgun, no Upstash, no Neon, no Redis
+- **Built-in SMTP server** — Receives real emails directly on your server
+- **SQLite database** — Zero-config, file-based, no cloud database needed
+- **In-memory rate limiting** — No Redis needed
+- **Works offline** — Everything runs locally
 
 ## Features
 
 ### Core
-- ⚡ **Instant email generation** with multiple real domains
-- 📨 **Real-time inbox** with 3.5s polling via SWR
+- ⚡ **Instant email generation** with 8 built-in domains
+- 📨 **Real-time inbox** with SWR polling (3.5s)
 - 📎 **Full attachment support** up to 25MB
 - 🔄 **Auto-delete** after 45 minutes with visual countdown
-- 📱 **Fully responsive** mobile-first design
-- ⌨️ **Keyboard shortcuts** for power users
-- 🌙 **Dark-only premium UI** with glassmorphism
+- 📱 **Fully responsive** dark-only glassmorphism UI
+- ⌨️ **Keyboard shortcuts** (R, C, D, A, Esc, J, K, /)
+- 🗑️ **Search, filter, .eml download**
 
-### Security
-- 🔒 **Mailgun webhook signature verification** (HMAC-SHA256)
-- 🛡️ **DOMPurify HTML sanitization** (no XSS)
-- 🚫 **Rate limiting** via Upstash Redis (12 req/min)
-- 🔐 **Input validation** with Zod everywhere
-- 🗑️ **Blocked disposable sender domains**
+### How Email Receiving Works
+Instead of relying on Mailgun webhooks, this service runs its own SMTP server:
+1. You configure your domain's MX records to point to your server
+2. The SMTP server receives emails directly on port 25 (or 2525 for dev)
+3. Emails are parsed and stored in SQLite
+4. The web UI polls for new emails every 3.5 seconds
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
 | Framework | Next.js 16+ (App Router, React 19) |
-| Language | TypeScript 5.5+ (strict mode) |
+| Language | TypeScript 5.5+ |
 | Styling | Tailwind CSS v4 + shadcn/ui + Framer Motion |
-| Database | PostgreSQL via Neon Serverless + Prisma ORM |
-| Cache | Upstash Redis (rate limiting, caching) |
-| Email | Mailgun (inbound webhooks + mailparser) |
-| Auth | NextAuth.js v5 (prepared for future) |
+| Database | SQLite (better-sqlite3) — zero config |
+| Email | Built-in SMTP server (smtp-server) |
+| Rate Limiting | In-memory sliding window |
 | Validation | Zod |
-| Deployment | Vercel |
+| Deployment | Vercel (web) + any VPS (SMTP) |
 
 ## Quick Start
 
-### 1. Clone & Install
-
 ```bash
+# 1. Clone
 git clone https://github.com/YOUR_USERNAME/savic.git
 cd savic
+
+# 2. Install
 npm install
-```
 
-### 2. Set Up Environment Variables
-
-```bash
+# 3. (Optional) Configure
 cp .env.example .env.local
+# Edit .env.local if needed — defaults work out of the box!
+
+# 4. Run both servers
+npm run dev:all
 ```
 
-Fill in all values in `.env.local` (see [Environment Variables](#environment-variables) below).
+This starts:
+- **Next.js web app** at `http://localhost:3000`
+- **SMTP server** at `localhost:2525`
 
-### 3. Set Up Database (Neon)
+## Testing Email Receiving
 
-1. Create a free account at [neon.tech](https://neon.tech)
-2. Create a new project
-3. Copy the connection string to `DATABASE_URL` and `DIRECT_URL` in `.env.local`
-
+### Option 1: Use telnet (quick test)
 ```bash
-# Push the schema to your database
-npx prisma db push
+telnet localhost 2525
+# Then type:
+HELO test.com
+MAIL FROM:<test@gmail.com>
+RCPT TO:<randomuser@tempmailpro.com>
+DATA
+Subject: Test Email
+From: test@gmail.com
 
-# Seed initial domain data
-npx prisma db seed
+This is a test email body.
+.
+QUIT
 ```
 
-### 4. Set Up Redis (Upstash)
-
-1. Create a free account at [console.upstash.com](https://console.upstash.com)
-2. Create a Redis database
-3. Copy REST URL and token to `.env.local`
-
-### 5. Set Up Mailgun
-
-1. Sign up at [mailgun.com](https://mailgun.com)
-2. Add your custom domains (e.g., `tempmailpro.com`)
-3. Add MX records pointing to `mxa.mailgun.org` (priority 10) and `mxb.mailgun.org` (priority 10)
-4. Add SPF record: `v=spf1 include:mailgun.org ~all`
-5. Enable DKIM and DMARC in Mailgun dashboard
-6. Create an inbound route:
-   ```
-   Match Recipient: .*@tempmailpro.com
-   Action: Forward to https://YOUR-DOMAIN.vercel.app/api/webhook/mailgun
-   ```
-7. Copy API key and signing key to `.env.local`
-
-### 6. Run Development Server
-
+### Option 2: Use swaks (recommended)
 ```bash
-npm run dev
+# Install swaks
+brew install swaks    # macOS
+apt install swaks     # Ubuntu
+
+# Send test email
+swaks --to randomuser@tempmailpro.com --server localhost:2525 --port 2525
 ```
 
-Visit `http://localhost:3000` 🎉
+### Option 3: Configure a real email client
+Set up Thunderbird/Outlook to send to `localhost:2525` as SMTP server.
 
 ## Environment Variables
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DATABASE_URL` | ✅ | Neon PostgreSQL connection string |
-| `DIRECT_URL` | ✅ | Neon direct connection (for migrations) |
-| `UPSTASH_REDIS_REST_URL` | ✅ | Upstash Redis REST URL |
-| `UPSTASH_REDIS_REST_TOKEN` | ✅ | Upstash Redis REST token |
-| `MAILGUN_API_KEY` | ✅ | Mailgun API key |
-| `MAILGUN_SIGNING_KEY` | ✅ | Mailgun webhook signing key |
-| `MAILGUN_DOMAIN` | ✅ | Your Mailgun domain |
-| `NEXTAUTH_SECRET` | ✅ | Random 32+ char string |
-| `CRON_SECRET` | ✅ | Random 16+ char string (protects cleanup) |
-| `NEXT_PUBLIC_APP_URL` | ✅ | Your deployed app URL |
-| `EMAIL_EXPIRY_MINUTES` | ❌ | Default: 45 |
-| `NEXT_PUBLIC_POLL_INTERVAL` | ❌ | Default: 3500 (ms) |
-| `RATE_LIMIT_MAX` | ❌ | Default: 12 (per minute) |
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | App URL |
+| `SMTP_PORT` | `2525` | SMTP server port |
+| `SMTP_HOST` | `0.0.0.0` | SMTP bind address |
+| `NEXT_PUBLIC_POLL_INTERVAL` | `3500` | Email check interval (ms) |
+| `EMAIL_EXPIRY_MINUTES` | `45` | Auto-delete after |
+| `RATE_LIMIT_MAX` | `12` | Requests per minute |
+| `CRON_SECRET` | `tempmail-cron-secret` | Cleanup auth |
 
-## Deployment to Vercel
+## Deployment
 
-### 1. Push to GitHub
-
-```bash
-git add .
-git commit -m "feat: complete temp mail service"
-git push origin main
-```
-
-### 2. Import in Vercel
-
-1. Go to [vercel.com/new](https://vercel.com/new)
-2. Import your GitHub repository
-3. Add all environment variables from `.env.local`
+### Web App → Vercel
+1. Push to GitHub
+2. Import in Vercel
+3. Add env vars (only `NEXT_PUBLIC_APP_URL` is required)
 4. Deploy!
 
-### 3. Configure Vercel Cron
+### SMTP Server → Any VPS
+The SMTP server needs to run on a machine with:
+- **Port 25 open** (not blocked by ISP/hosting)
+- **Static IP address**
+- **rDNS (PTR record)** — for deliverability
 
-Vercel automatically picks up the `crons` config in `vercel.json`:
-```json
-{
-  "crons": [{ "path": "/api/cleanup", "schedule": "*/5 * * * *" }]
-}
+```bash
+# On your VPS
+git clone https://github.com/YOUR_USERNAME/savic.git
+cd savic
+npm install
+SMTP_PORT=25 npm run start:smtp
 ```
 
-Make sure `CRON_SECRET` is set in Vercel environment variables.
-
-### 4. Configure DNS for Your Domains
-
-For each domain you want to use (e.g., `tempmailpro.com`):
+### DNS Configuration for Your Domains
 
 ```
-Type  | Name | Value                    | Priority | TTL
-------|------|--------------------------|----------|----
-MX    | @    | mxa.mailgun.org          | 10       | 3600
-MX    | @    | mxb.mailgun.org          | 10       | 3600
-TXT   | @    | v=spf1 include:mailgun.org ~all | - | 3600
-TXT   | @    | (DKIM key from Mailgun)  | -        | 3600
-TXT   | _dmarc | v=DMARC1; p=none; rua=mailto:dmarc@yourdomain.com | - | 3600
-CNAME | email | mailgun.org             | -        | 3600
+Type | Name | Value                  | Priority
+-----|------|------------------------|----------
+MX   | @    | mail.your-server.com   | 10
+TXT  | @    | v=spf1 a mx ~all      | -
+A    | mail | YOUR_SERVER_IP         | -
 ```
 
-### 5. Set Up Mailgun Routes
-
-In Mailgun Dashboard → Receiving → Routes:
-
-```
-Priority: 0
-Filter:  Match Recipient: ".*@tempmailpro.com|.*@inboxly.io|.*@trashmail.dev"
-Action:  forward("https://YOUR-DOMAIN.vercel.app/api/webhook/mailgun")
-```
-
-## Database Schema
-
-```
-Domain    → stores available email domains
-Inbox     → temporary email addresses
-Email     → received emails with full parsed data
-Attachment → email attachments (stored as base64)
-Blacklist → blocked sender domains
-RateLimitLog → rate limit audit trail
-Statistic → daily aggregated stats
-```
-
-## API Routes
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/api/domain` | List active domains |
-| `POST` | `/api/inbox` | Create new inbox |
-| `GET` | `/api/inbox?inboxId=xxx` | Get inbox details |
-| `POST` | `/api/inbox/extend` | Extend inbox expiry |
-| `GET` | `/api/email?inboxId=xxx` | List emails |
-| `GET` | `/api/email/[id]` | Get email detail |
-| `DELETE` | `/api/email/[id]` | Delete single email |
-| `DELETE` | `/api/email?inboxId=xxx` | Delete all emails |
-| `POST` | `/api/webhook/mailgun` | Mailgun inbound webhook |
-| `GET` | `/api/cleanup` | Cron: cleanup expired data |
-| `GET` | `/api/stats` | Service statistics |
+Replace `mail.your-server.com` with your VPS hostname.
 
 ## Keyboard Shortcuts
 
@@ -211,47 +158,49 @@ Statistic → daily aggregated stats
 ```
 src/
 ├── app/
-│   ├── api/                    # API routes
-│   │   ├── _utils/             # Shared API helpers
-│   │   ├── cleanup/            # Cron cleanup endpoint
+│   ├── api/                    # API routes (all SQLite-based)
+│   │   ├── _utils/             # Shared helpers
+│   │   ├── cleanup/            # Cron cleanup
 │   │   ├── domain/             # Domain listing
-│   │   ├── email/[id]/         # Email CRUD
+│   │   ├── email/[id]/         # Email CRUD + attachments
 │   │   ├── inbox/              # Inbox management
-│   │   ├── stats/              # Service statistics
-│   │   └── webhook/mailgun/    # Mailgun webhook handler
-│   ├── globals.css             # Global styles
+│   │   └── stats/              # Statistics
+│   ├── globals.css             # Dark glassmorphism styles
 │   ├── layout.tsx              # Root layout
-│   ├── middleware.ts            # Security middleware
 │   └── page.tsx                # Main inbox page
 ├── components/
-│   ├── email/                  # Email-specific components
-│   ├── layout/                 # Header, Footer
+│   ├── email/                  # EmailGenerator, EmailList, EmailViewer
+│   ├── layout/                 # Header
 │   └── ui/                     # shadcn/ui components
-├── constants/                  # App constants
-├── hooks/                      # React hooks
-├── lib/                        # Core utilities
-│   ├── auth.ts                 # NextAuth config
-│   ├── cron.ts                 # Cleanup logic
+├── lib/
+│   ├── db.ts                   # SQLite database layer
+│   ├── rate-limiter.ts         # In-memory rate limiter
 │   ├── email-parser.ts         # MIME parsing
-│   ├── env.ts                  # Env validation
-│   ├── mailgun.ts              # Mailgun client
-│   ├── prisma.ts               # DB client
-│   ├── rate-limiter.ts         # Rate limiting
-│   ├── redis.ts                # Redis client
-│   ├── sanitizer.ts            # HTML sanitizer
-│   ├── utils.ts                # General utils
-│   └── validations.ts          # Zod schemas
-└── types/                      # TypeScript types
+│   ├── sanitizer.ts            # HTML sanitization
+│   ├── redis.ts                # In-memory cache
+│   └── ...
+└── scripts/
+    └── smtp-server.ts          # Standalone SMTP server
 ```
 
-## Scaling Tips
+## Architecture
 
-1. **Database**: Neon scales automatically; consider connection pooling for 10k+ users
-2. **Redis**: Upstash handles rate limiting at any scale
-3. **Webhooks**: Mailgun retries failed webhooks automatically
-4. **Cleanup**: Vercel Cron runs every 5 minutes; increase frequency for larger volumes
-5. **Attachments**: For production, migrate to Supabase Storage or Vercel Blob
-6. **Monitoring**: Add Sentry or Vercel Analytics for error tracking
+```
+┌──────────────┐     ┌──────────────┐
+│   Browser    │────▶│  Next.js App │────▶ SQLite
+│  (React UI)  │◀────│  (API + SSR) │◀──── (data/tempmail.db)
+└──────────────┘     └──────────────┘
+                            ▲
+┌──────────────┐            │
+│ Email Sender │────────────┘
+│ (Gmail, etc) │    SMTP (port 25/2525)
+└──────────────┘
+       │
+┌──────────────┐
+│  SMTP Server │────▶ SQLite
+│  (smtp-server)│     (stores emails)
+└──────────────┘
+```
 
 ## License
 

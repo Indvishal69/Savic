@@ -1,64 +1,59 @@
 // ============================================================
-// Upstash Redis Client
+// In-Memory Cache (replaces Upstash Redis)
 // ============================================================
-// Used for rate limiting, caching active inboxes, and TTL-based
-// data structures. Connects via REST API (serverless-friendly).
+// Simple Map-based cache for active inbox lookups.
+// No external dependencies — zero config required.
 // ============================================================
 
-import { Redis } from "@upstash/redis";
+const cache = new Map<string, { value: string; expiresAt: number }>();
 
-export const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-});
+// Clean expired entries every 2 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of cache) {
+    if (entry.expiresAt < now) {
+      cache.delete(key);
+    }
+  }
+}, 2 * 60 * 1000);
 
-// ─── Helper: Store active inbox reference in Redis ───────────
-// Enables fast lookup of active inboxes without DB query.
+// ─── Active Inbox Cache ──────────────────────────────────────
 export async function setActiveInbox(
   address: string,
   inboxId: string,
   ttlSeconds: number
 ): Promise<void> {
-  await redis.set(`inbox:${address}`, inboxId, { ex: ttlSeconds });
-}
-
-export async function getActiveInbox(
-  address: string
-): Promise<string | null> {
-  return redis.get<string>(`inbox:${address}`);
-}
-
-export async function deleteActiveInbox(address: string): Promise<void> {
-  await redis.del(`inbox:${address}`);
-}
-
-// ─── Helper: Cache email list for an inbox ───────────────────
-export async function cacheEmailList(
-  inboxId: string,
-  emails: unknown[],
-  ttlSeconds = 10
-): Promise<void> {
-  await redis.set(`emails:${inboxId}`, JSON.stringify(emails), {
-    ex: ttlSeconds,
+  cache.set(`inbox:${address}`, {
+    value: inboxId,
+    expiresAt: Date.now() + ttlSeconds * 1000,
   });
 }
 
-export async function getCachedEmailList(
-  inboxId: string
-): Promise<unknown[] | null> {
-  const cached = await redis.get<string>(`emails:${inboxId}`);
-  if (!cached) return null;
-  try {
-    return JSON.parse(cached);
-  } catch {
+export async function getActiveInbox(address: string): Promise<string | null> {
+  const entry = cache.get(`inbox:${address}`);
+  if (!entry || entry.expiresAt < Date.now()) {
+    cache.delete(`inbox:${address}`);
     return null;
   }
+  return entry.value;
 }
 
-// ─── Helper: Track stats counters ────────────────────────────
+export async function deleteActiveInbox(address: string): Promise<void> {
+  cache.delete(`inbox:${address}`);
+}
+
+// ─── Stats Counter ───────────────────────────────────────────
 export async function incrementStat(key: string): Promise<number> {
   const today = new Date().toISOString().split("T")[0];
-  return redis.incr(`stat:${today}:${key}`);
+  const cacheKey = `stat:${today}:${key}`;
+  const entry = cache.get(cacheKey);
+  const current = entry ? parseInt(entry.value, 10) : 0;
+  const next = current + 1;
+  cache.set(cacheKey, {
+    value: String(next),
+    expiresAt: Date.now() + 25 * 60 * 60 * 1000, // 25 hours
+  });
+  return next;
 }
 
-export default redis;
+export default cache;

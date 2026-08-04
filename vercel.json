@@ -1,19 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "npx prisma generate && next build",
+  "buildCommand": "next build",
   "crons": [
     {
-      "path": "/api/cleanup",
+      "path": "/api/cleanup?secret=tempmail-cron-secret",
       "schedule": "*/5 * * * *"
-    }
-  ],
-  "headers": [
-    {
-      "source": "/api/(.*)",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-store" }
-      ]
     }
   ],
   "env": {

@@ -1,51 +1,13 @@
 // ============================================================
-// Mailgun Client
+// Email Utilities
 // ============================================================
-// Handles Mailgun webhook signature verification and
-// email sending (for future features like notifications).
+// Generic email utilities — no external API dependencies.
 // ============================================================
 
-import crypto from "crypto";
+import { USERNAME_PATTERNS } from "@/constants";
 
-// ─── Webhook Signature Verification ──────────────────────────
-// Mailgun signs every webhook request with HMAC-SHA256.
-// We MUST verify this before processing any inbound email.
-export interface MailgunSignature {
-  timestamp: string;
-  token: string;
-  signature: string;
-}
-
-export function verifyMailgunSignature(
-  signingKey: string,
-  timestamp: string,
-  token: string,
-  signature: string
-): boolean {
-  // Reject if timestamp is older than 2 minutes (replay protection)
-  const now = Math.floor(Date.now() / 1000);
-  const ts = parseInt(timestamp, 10);
-  if (isNaN(ts) || Math.abs(now - ts) > 120) {
-    return false;
-  }
-
-  // Compute expected signature: HMAC-SHA256(key, timestamp + token)
-  const encoded = timestamp + token;
-  const expectedSignature = crypto
-    .createHmac("sha256", signingKey)
-    .update(encoded)
-    .digest("hex");
-
-  // Use timing-safe comparison to prevent timing attacks
-  return crypto.timingSafeEqual(
-    Buffer.from(signature, "utf8"),
-    Buffer.from(expectedSignature, "utf8")
-  );
-}
-
-// ─── Parse Mailgun "From" Header ─────────────────────────────
-// Mailgun sends "From" in format: "Name <email@example.com>"
-export function parseMailgunFrom(fromHeader: string): {
+// ─── Parse "From" Header ─────────────────────────────────────
+export function parseFromHeader(fromHeader: string): {
   address: string;
   name: string;
 } {
@@ -53,7 +15,6 @@ export function parseMailgunFrom(fromHeader: string): {
   if (match) {
     return { name: match[1].trim(), address: match[2].trim().toLowerCase() };
   }
-  // Plain email without name
   return { name: "", address: fromHeader.trim().toLowerCase() };
 }
 
@@ -70,8 +31,6 @@ export function isValidEmail(email: string): boolean {
 }
 
 // ─── Generate random username ────────────────────────────────
-import { USERNAME_PATTERNS } from "@/constants";
-
 export function generateUsername(): string {
   const pattern =
     USERNAME_PATTERNS[Math.floor(Math.random() * USERNAME_PATTERNS.length)];

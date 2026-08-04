@@ -1,35 +1,21 @@
 // ============================================================
 // GET /api/domain
 // ============================================================
-// Returns list of active email domains for the dropdown.
-// ============================================================
 
 import { NextRequest } from "next/server";
-import prisma from "@/lib/prisma";
+import { getActiveDomains } from "@/lib/db";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 import { DomainOption } from "@/types/domain";
 
 export async function GET(request: NextRequest) {
-  // Rate limit
   const rateLimited = await withRateLimit(request);
   if (rateLimited) return rateLimited;
 
   try {
-    const domains = await prisma.domain.findMany({
-      where: {
-        isActive: true,
-        mxStatus: "verified",
-      },
-      orderBy: { priority: "desc" },
-      select: {
-        id: true,
-        name: true,
-        expiryMins: true,
-      },
-    });
+    const domains = getActiveDomains() as any[];
 
-    const options: DomainOption[] = domains.map((d: { id: string; name: string; expiryMins: number }) => ({
+    const options: DomainOption[] = domains.map((d) => ({
       id: d.id,
       name: d.name,
       label: `@${d.name}`,
@@ -38,7 +24,7 @@ export async function GET(request: NextRequest) {
 
     return successResponse(options);
   } catch (error) {
-    console.error("[Domain] Error fetching domains:", error);
+    console.error("[Domain] Error:", error);
     return errorResponse("Failed to fetch domains", 500);
   }
 }

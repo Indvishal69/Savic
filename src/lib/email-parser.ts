@@ -2,13 +2,12 @@
 // Email Parser (mailparser)
 // ============================================================
 // Parses raw MIME email content into structured data.
-// Handles HTML, plain text, headers, attachments, inline images.
+// Pure mailparser — no external API dependencies.
 // ============================================================
 
 import { simpleParser, ParsedMail, AddressObject } from "mailparser";
-import { EmailAddress, EmailAttachment } from "@/types/email";
+import { EmailAddress } from "@/types/email";
 
-// ─── Parse Raw MIME Content ──────────────────────────────────
 export interface FullParsedEmail {
   from: EmailAddress;
   to: string;
@@ -16,35 +15,23 @@ export interface FullParsedEmail {
   textBody: string;
   htmlBody: string;
   headers: Array<{ key: string; value: string }>;
-  attachments: EmailAttachmentData[];
   totalSize: number;
   messageId: string;
   date: Date;
 }
 
-export interface EmailAttachmentData {
-  filename: string;
-  contentType: string;
-  size: number;
-  content: Buffer;
-  contentId?: string;
-  isInline: boolean;
-}
-
+// ─── Parse Raw MIME Content ──────────────────────────────────
 export async function parseRawEmail(rawMime: string | Buffer): Promise<FullParsedEmail> {
   const parsed: ParsedMail = await simpleParser(rawMime);
 
-  // ─── Extract sender ──────────────────────────────────────
   const fromAddr = extractAddress(parsed.from);
   const from: EmailAddress = {
     address: fromAddr.address,
     name: fromAddr.name || undefined,
   };
 
-  // ─── Extract recipient ───────────────────────────────────
   const toAddress = extractRecipientAddress(parsed.to);
 
-  // ─── Extract headers ─────────────────────────────────────
   const headers: Array<{ key: string; value: string }> = [];
   parsed.headers.forEach((value, key) => {
     headers.push({
@@ -53,24 +40,7 @@ export async function parseRawEmail(rawMime: string | Buffer): Promise<FullParse
     });
   });
 
-  // ─── Extract attachments ─────────────────────────────────
-  const attachments: EmailAttachmentData[] = [];
-  if (parsed.attachments) {
-    for (const att of parsed.attachments) {
-      attachments.push({
-        filename: att.filename || "unnamed",
-        contentType: att.contentType || "application/octet-stream",
-        size: att.size,
-        content: att.content,
-        contentId: att.contentId || undefined,
-        isInline: att.contentDisposition === "inline",
-      });
-    }
-  }
-
-  // ─── Calculate total size ────────────────────────────────
   const bodySize = Buffer.byteLength(parsed.html || parsed.text || "", "utf8");
-  const attachSize = attachments.reduce((sum, a) => sum + a.size, 0);
 
   return {
     from,
@@ -79,8 +49,7 @@ export async function parseRawEmail(rawMime: string | Buffer): Promise<FullParse
     textBody: parsed.text || "",
     htmlBody: parsed.html || "",
     headers,
-    attachments,
-    totalSize: bodySize + attachSize,
+    totalSize: bodySize,
     messageId: parsed.messageId || "",
     date: parsed.date || new Date(),
   };
@@ -100,19 +69,15 @@ function extractAddress(addr?: AddressObject | AddressObject[]): EmailAddress {
   };
 }
 
-function extractRecipientAddress(
-  addr?: AddressObject | AddressObject[]
-): string {
+function extractRecipientAddress(addr?: AddressObject | AddressObject[]): string {
   if (!addr) return "";
   const a = Array.isArray(addr) ? addr[0] : addr;
   if (!a || !a.value || a.value.length === 0) return "";
   return a.value[0].address || "";
 }
 
-// ─── Extract plain text preview from email ───────────────────
 export function extractPreview(textBody: string | null, maxLength = 100): string {
   if (!textBody) return "";
-  // Remove excessive whitespace and newlines
   const clean = textBody
     .replace(/\r\n/g, " ")
     .replace(/\n/g, " ")
@@ -122,7 +87,6 @@ export function extractPreview(textBody: string | null, maxLength = 100): string
   return clean.slice(0, maxLength) + "…";
 }
 
-// ─── Format relative time ────────────────────────────────────
 export function formatTimeAgo(date: Date | string): string {
   const now = new Date();
   const d = typeof date === "string" ? new Date(date) : date;

@@ -1,50 +1,72 @@
 // ============================================================
-// Rate Limiter (Upstash Redis + Sliding Window)
+// In-Memory Rate Limiter
 // ============================================================
-// Implements a sliding window rate limiter using Upstash Redis.
-// Limits: 12 requests per minute per IP (configurable via env).
+// Zero-dependency sliding window rate limiter.
+// No Redis, no Upstash — just a Map in memory.
+// Resets on server restart (which is fine for rate limiting).
 // ============================================================
 
-import { Ratelimit } from "@upstash/ratelimit";
-import { redis } from "./redis";
-import { RATE_LIMIT_MAX, RATE_LIMIT_WINDOW } from "@/constants";
+import crypto from "crypto";
 
-// ─── Sliding Window Rate Limiter ─────────────────────────────
-const ratelimit = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(RATE_LIMIT_MAX, `${RATE_LIMIT_WINDOW} ms`),
-  analytics: true,
-  prefix: "ratelimit:tempmail",
-});
+interface RateLimitEntry {
+  timestamps: number[];
+}
 
-export { ratelimit };
+const rateLimitStore = new Map<string, RateLimitEntry>();
 
-// ─── Rate Limit Check Helper ─────────────────────────────────
-export async function checkRateLimit(
+// Clean up old entries every 5 minutes
+setInterval(() => {
+  const now = Date.now();
+  const windowMs = Number(process.env.RATE_LIMIT_WINDOW || 60_000);
+  for (const [key, entry] of rateLimitStore) {
+    entry.timestamps = entry.timestamps.filter((t) => now - t < windowMs);
+    if (entry.timestamps.length === 0) {
+      rateLimitStore.delete(key);
+    }
+  }
+}, 5 * 60 * 1000);
+
+// ─── Rate Limit Check ────────────────────────────────────────
+export function checkRateLimit(
   ip: string
-): Promise<{ success: boolean; limit: number; remaining: number; reset: number }> {
-  const { success, limit, remaining, reset } = await ratelimit.limit(ip);
-  return { success, limit, remaining, reset };
+): { success: boolean; limit: number; remaining: number; reset: number } {
+  const limit = Number(process.env.RATE_LIMIT_MAX || 12);
+  const windowMs = Number(process.env.RATE_LIMIT_WINDOW || 60_000);
+  const now = Date.now();
+
+  const key = `rl:${ip}`;
+  let entry = rateLimitStore.get(key);
+
+  if (!entry) {
+    entry = { timestamps: [] };
+    rateLimitStore.set(key, entry);
+  }
+
+  // Remove timestamps outside the window
+  entry.timestamps = entry.timestamps.filter((t) => now - t < windowMs);
+
+  const remaining = Math.max(0, limit - entry.timestamps.length);
+
+  if (entry.timestamps.length >= limit) {
+    const oldestInWindow = entry.timestamps[0];
+    const reset = oldestInWindow + windowMs;
+    return { success: false, limit, remaining: 0, reset };
+  }
+
+  entry.timestamps.push(now);
+  return { success: true, limit, remaining: remaining - 1, reset: now + windowMs };
 }
 
 // ─── Extract Client IP from Request ──────────────────────────
 export function getClientIp(request: Request): string {
-  // Check various headers for the real IP (Vercel, Cloudflare, etc.)
   const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
+  if (forwarded) return forwarded.split(",")[0].trim();
   const realIp = request.headers.get("x-real-ip");
-  if (realIp) {
-    return realIp;
-  }
-  // Fallback for local development
+  if (realIp) return realIp;
   return "127.0.0.1";
 }
 
 // ─── Hash IP for privacy ─────────────────────────────────────
-import crypto from "crypto";
-
 export function hashIp(ip: string): string {
   return crypto
     .createHash("sha256")

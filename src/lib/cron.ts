@@ -1,128 +1,59 @@
 // ============================================================
-// Cron Job Helpers
+// Cron Job Helpers (SQLite)
 // ============================================================
 // Handles automatic cleanup of expired inboxes and emails.
-// Triggered by Vercel Cron or manual API call.
 // ============================================================
 
-import prisma from "./prisma";
-import { CLEANUP_BATCH_SIZE } from "@/constants";
-import { CleanupResult } from "@/types/api";
+import { getExpiredInboxes, markInboxExpired, db } from "./db";
 
-// ─── Cleanup Expired Emails & Inboxes ────────────────────────
+export interface CleanupResult {
+  deletedEmails: number;
+  deletedInboxes: number;
+  freedBytes: number;
+  duration: number;
+}
+
 export async function runCleanup(): Promise<CleanupResult> {
   const startTime = Date.now();
-
   let deletedEmails = 0;
   let deletedInboxes = 0;
   let freedBytes = 0;
 
   try {
-    // ─── Step 1: Find expired inboxes ──────────────────────
-    const expiredInboxes: Array<{ id: string; address: string }> = await prisma.inbox.findMany({
-      where: {
-        expiresAt: { lte: new Date() },
-        isExpired: false,
-      },
-      select: {
-        id: true,
-        address: true,
-      },
-      take: CLEANUP_BATCH_SIZE,
-    });
+    const expiredInboxes = getExpiredInboxes(200);
 
     if (expiredInboxes.length === 0) {
-      return {
-        deletedEmails: 0,
-        deletedInboxes: 0,
-        freedBytes: 0,
-        duration: Date.now() - startTime,
-      };
+      return { deletedEmails: 0, deletedInboxes: 0, freedBytes: 0, duration: Date.now() - startTime };
     }
 
-    const inboxIds = expiredInboxes.map((i) => i.id);
+    const inboxIds = expiredInboxes.map((i: any) => i.id);
 
-    // ─── Step 2: Calculate storage to free ─────────────────
-    const sizeResult = await prisma.email.aggregate({
-      where: { inboxId: { in: inboxIds } },
-      _sum: { totalSize: true },
-    });
-    freedBytes = Number(sizeResult._sum.totalSize || 0);
+    for (const inbox of expiredInboxes) {
+      // Calculate size to free
+      const sizeRow = db.prepare("SELECT COALESCE(SUM(total_size), 0) as total FROM emails WHERE inbox_id = ?").get(inbox.id) as any;
+      freedBytes += sizeRow?.total || 0;
 
-    // ─── Step 3: Delete attachments first (cascade) ────────
-    // Prisma cascade handles this, but let's be explicit for clarity.
+      // Delete emails
+      const result = db.prepare("DELETE FROM emails WHERE inbox_id = ?").run(inbox.id);
+      deletedEmails += result.changes;
 
-    // ─── Step 4: Delete emails ─────────────────────────────
-    const deletedEmailsResult = await prisma.email.deleteMany({
-      where: { inboxId: { in: inboxIds } },
-    });
-    deletedEmails = deletedEmailsResult.count;
+      // Mark inbox expired
+      markInboxExpired(inbox.id);
+      deletedInboxes++;
+    }
 
-    // ─── Step 5: Mark inboxes as expired ───────────────────
-    // We soft-delete rather than hard-delete for analytics
-    const deletedInboxesResult = await prisma.inbox.updateMany({
-      where: { id: { in: inboxIds } },
-      data: { isExpired: true },
-    });
-    deletedInboxes = deletedInboxesResult.count;
+    // Update stats
+    const today = new Date().toISOString().split("T")[0];
+    const existing = db.prepare("SELECT id FROM statistics WHERE date = ?").get(today);
+    if (existing) {
+      db.prepare("UPDATE statistics SET emails_expired = emails_expired + ?, updated_at = datetime('now') WHERE date = ?").run(deletedEmails, today);
+    }
 
-    // ─── Step 6: Update daily statistics ───────────────────
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    await prisma.statistic.upsert({
-      where: { date: today },
-      create: {
-        date: today,
-        emailsExpired: deletedEmails,
-        totalStorageBytes: BigInt(0),
-      },
-      update: {
-        emailsExpired: { increment: deletedEmails },
-      },
-    });
-
-    console.log(
-      `[Cleanup] Processed ${expiredInboxes.length} expired inboxes, ` +
-      `deleted ${deletedEmails} emails, freed ${freedBytes} bytes`
-    );
+    console.log(`[Cleanup] Processed ${expiredInboxes.length} inboxes, deleted ${deletedEmails} emails, freed ${freedBytes} bytes`);
   } catch (error) {
-    console.error("[Cleanup] Error during cleanup:", error);
+    console.error("[Cleanup] Error:", error);
     throw error;
   }
 
-  return {
-    deletedEmails,
-    deletedInboxes,
-    freedBytes,
-    duration: Date.now() - startTime,
-  };
-}
-
-// ─── Cleanup Old Rate Limit Logs ─────────────────────────────
-export async function cleanupRateLimitLogs(): Promise<number> {
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-  const result = await prisma.rateLimitLog.deleteMany({
-    where: {
-      createdAt: { lte: thirtyDaysAgo },
-    },
-  });
-
-  return result.count;
-}
-
-// ─── Cleanup Old Statistics ──────────────────────────────────
-export async function cleanupOldStats(): Promise<number> {
-  const ninetyDaysAgo = new Date();
-  ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-
-  const result = await prisma.statistic.deleteMany({
-    where: {
-      date: { lte: ninetyDaysAgo },
-    },
-  });
-
-  return result.count;
+  return { deletedEmails, deletedInboxes, freedBytes, duration: Date.now() - startTime };
 }

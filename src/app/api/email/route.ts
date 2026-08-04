@@ -1,11 +1,11 @@
 // ============================================================
-// GET /api/email?inboxId=xxx    — List emails for inbox
-// DELETE /api/email?inboxId=xxx — Delete all emails for inbox
+// GET /api/email?inboxId=xxx    — List emails
+// DELETE /api/email?inboxId=xxx — Delete all emails
 // ============================================================
 
 import { NextRequest } from "next/server";
-import prisma from "@/lib/prisma";
-import { emailQuerySchema, deleteAllEmailsSchema } from "@/lib/validations";
+import { getEmailsByInboxId, getInboxById, deleteAllEmails as deleteAllEmailsDb } from "@/lib/db";
+import { emailQuerySchema } from "@/lib/validations";
 import { successResponse, errorResponse } from "@/app/api/_utils/response";
 import { withRateLimit } from "@/app/api/_utils/middleware";
 import { EmailListItem } from "@/types/email";
@@ -18,106 +18,55 @@ export async function GET(request: NextRequest) {
   if (rateLimited) return rateLimited;
 
   try {
-    const searchParams = Object.fromEntries(request.nextUrl.searchParams);
-    const parsed = emailQuerySchema.safeParse(searchParams);
-    if (!parsed.success) {
-      return errorResponse(
-        parsed.error.issues.map((i) => i.message).join(", "),
-        400
-      );
-    }
+    const inboxId = request.nextUrl.searchParams.get("inboxId");
+    if (!inboxId) return errorResponse("inboxId required", 400);
 
-    const { inboxId, page, limit, search, sortBy, sortOrder } = parsed.data;
-    const skip = (page - 1) * limit;
+    const inbox = getInboxById(inboxId) as any;
+    if (!inbox) return errorResponse("Inbox not found", 404);
 
-    // Verify inbox exists and is not expired
-    const inbox = await prisma.inbox.findUnique({
-      where: { id: inboxId },
-    });
-
-    if (!inbox) {
-      return errorResponse("Inbox not found", 404);
-    }
-
-    // Build where clause
-    const where: Record<string, unknown> = {
-      inboxId,
-      isDeleted: false,
-    };
+    const search = request.nextUrl.searchParams.get("search") || "";
+    let emails;
 
     if (search) {
-      where.OR = [
-        { subject: { contains: search, mode: "insensitive" } },
-        { fromAddress: { contains: search, mode: "insensitive" } },
-        { fromName: { contains: search, mode: "insensitive" } },
-      ];
+      const { searchEmails } = await import("@/lib/db");
+      emails = searchEmails(inboxId, search);
+    } else {
+      emails = getEmailsByInboxId(inboxId);
     }
 
-    // Fetch emails with pagination
-    const [emails, total] = await Promise.all([
-      prisma.email.findMany({
-        where,
-        orderBy: { [sortBy]: sortOrder },
-        skip,
-        take: limit,
-        select: {
-          id: true,
-          fromAddress: true,
-          fromName: true,
-          subject: true,
-          textBody: true,
-          isRead: true,
-          receivedAt: true,
-          _count: { select: { attachments: true } },
-        },
-      }),
-      prisma.email.count({ where }),
-    ]);
-
-    // Format response
-    const items: EmailListItem[] = emails.map((email: { id: string; fromAddress: string; fromName: string | null; subject: string; textBody: string | null; isRead: boolean; receivedAt: Date; _count: { attachments: number } }) => ({
+    const items: EmailListItem[] = emails.map((email: any) => ({
       id: email.id,
       from: {
-        address: email.fromAddress,
-        name: email.fromName || undefined,
+        address: email.fromAddress || email.from_address,
+        name: email.fromName || email.from_name || undefined,
       },
       subject: email.subject,
-      preview: extractPreview(email.textBody, EMAIL_PREVIEW_LENGTH),
-      isRead: email.isRead,
-      hasAttachments: email._count.attachments > 0,
-      attachmentCount: email._count.attachments,
-      receivedAt: email.receivedAt.toISOString(),
-      timeAgo: formatTimeAgo(email.receivedAt),
+      preview: extractPreview(email.textBody || email.text_body, EMAIL_PREVIEW_LENGTH),
+      isRead: !!(email.isRead ?? email.is_read),
+      hasAttachments: (email.attachmentCount ?? 0) > 0,
+      attachmentCount: email.attachmentCount ?? 0,
+      receivedAt: email.receivedAt || email.received_at,
+      timeAgo: formatTimeAgo(email.receivedAt || email.received_at),
     }));
 
-    return successResponse(items, undefined, 200);
+    return successResponse(items);
   } catch (error) {
     console.error("[Email List] Error:", error);
     return errorResponse("Failed to fetch emails", 500);
   }
 }
 
-// ─── DELETE: Delete All Emails for Inbox ─────────────────────
+// ─── DELETE: Delete All Emails ───────────────────────────────
 export async function DELETE(request: NextRequest) {
   const rateLimited = await withRateLimit(request);
   if (rateLimited) return rateLimited;
 
   try {
     const inboxId = request.nextUrl.searchParams.get("inboxId");
-    if (!inboxId) {
-      return errorResponse("inboxId is required", 400);
-    }
+    if (!inboxId) return errorResponse("inboxId required", 400);
 
-    // Soft delete all emails for this inbox
-    const result = await prisma.email.updateMany({
-      where: { inboxId, isDeleted: false },
-      data: { isDeleted: true },
-    });
-
-    return successResponse(
-      { deletedCount: result.count },
-      `${result.count} emails deleted`
-    );
+    const count = deleteAllEmailsDb(inboxId);
+    return successResponse({ deletedCount: count }, `${count} emails deleted`);
   } catch (error) {
     console.error("[Email Delete All] Error:", error);
     return errorResponse("Failed to delete emails", 500);
